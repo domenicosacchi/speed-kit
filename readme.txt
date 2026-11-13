@@ -3,7 +3,7 @@ Tags: cache, page cache, performance, varnish, lazyload
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.0
+Stable tag: 1.3.1
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -62,6 +62,17 @@ No. `wp plugin activate`, `deactivate` and `uninstall` run the same routines as 
 
 == Changelog ==
 
+= 1.3.1 =
+* Cookies with a dot in their name now bypass the cache (PHP renames them, so they never matched).
+* With a separate mobile cache, the `Sec-CH-UA-Mobile` client hint is honoured like `wp_is_mobile()` does (tablets could store the desktop page in the mobile file).
+* Pages flushed early with `ob_flush()` are no longer cached truncated.
+* CSS minify handles static `.css` files only (a PHP-generated stylesheet was copied as source code), rebases string `@import` and keeps quoted strings intact.
+* Purge: terms assigned by the block editor after the first save, old term archives, permanent deletions, post subpages (`/2/`, comment pages, embed), Site Editor templates, global styles, navigation, synced patterns, widgets, site title and front page settings.
+* The immediate rebuild after a post purge runs at the end of the request, once per URL and capped.
+* Minified CSS is deleted before the pages on a full purge.
+* The post-update refresh of config and `.htaccess` runs only for administrators; the drop-in config and `.htaccess` are regenerated when a plugin or the theme changes.
+* YouTube facade: playlists and live streams keep their iframe; no double height in responsive embed blocks.
+
 = 1.3.0 =
 * Purge the old URL of unpublished, trashed or renamed posts (they kept being served from the cache).
 * Safer `wp-config.php` and `.htaccess` writes with verification and rollback; WP_CACHE line on its own line and restored on deactivation.
@@ -84,6 +95,9 @@ No. `wp plugin activate`, `deactivate` and `uninstall` run the same routines as 
 * First version: page cache, automatic purge, .htaccess rules, HTML minify, JS defer/delay, iframe lazyload, dns-prefetch, sitemap preload.
 
 == Upgrade Notice ==
+
+= 1.3.1 =
+Cache correctness fixes: cookies with a dot, mobile client hints, early-flushed pages, PHP stylesheets in CSS minify, and purges after block-editor and Site Editor changes.
 
 = 1.3.0 =
 Fixes stale pages after unpublishing or trashing a post and makes wp-config.php/.htaccess writes safer. Varnish purge now defaults to automatic detection.

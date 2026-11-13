@@ -4,7 +4,7 @@ A self-contained caching and performance plugin for WordPress: disk page cache s
 
 No external service, no license key, no telemetry.
 
-- **Version:** 1.3.0
+- **Version:** 1.3.1
 - **Requires:** WordPress 6.0+, PHP 7.4+
 - **License:** GPL-2.0-or-later
 
@@ -29,10 +29,10 @@ No external service, no license key, no telemetry.
 - Requests whose `Host` header is not the site's host.
 
 ### Automatic purge
-- Post published, updated, unpublished, trashed or deleted: the post URL (also the URL it had *before* an unpublish, trash or slug change), home page, post type archive, term archives, author archive, date archives and their pagination.
-- Comment approved or unapproved: the post URL.
+- Post published, updated, unpublished, trashed or deleted: the post URL (also the URL it had *before* an unpublish, trash or slug change) and its subpages (`/2/`, comment pages, embed), home page, post type archive, term archives (current and previous terms), author archive, date archives and their pagination.
+- Comment approved or unapproved: the post URL and its comment pages.
 - Term edited or deleted: the term archive.
-- Theme switch, Customizer save, permalink change, widgets, menus, plugin/theme/core updates: the whole site.
+- Theme switch, Customizer save, permalink change, widgets, menus, Site Editor templates, global styles, navigation and synced patterns, site title, tagline and front page settings, plugin/theme/core updates: the whole site.
 - Manual purge from the admin bar (whole site or current page) and from the settings page.
 
 ### Varnish purge
@@ -40,7 +40,7 @@ When content changes, the affected URLs are purged from Varnish too. See [Hostin
 
 ### Preload
 - After a full purge the cache is rebuilt in the background from the sitemap (`sitemap_index.xml`, `sitemap.xml`, `wp-sitemap.xml`, or a custom URL), in batches run by WP-Cron.
-- After a post purge, the first purged URLs (post and home page) are requested again right away.
+- After a post purge, the first purged URLs (post and home page) are requested again at the end of the same request, once the post is fully saved (at most 10 URLs per request).
 
 ### HTML and asset optimizations
 Applied only to the HTML that gets cached (anonymous visitors):
