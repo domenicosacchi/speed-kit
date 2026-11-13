@@ -252,6 +252,9 @@ class SKIT_Htaccess {
 			// With a separate mobile cache, mobile devices go through PHP
 			// (the drop-in picks the -mobile variant).
 			$lines[] = 'RewriteCond %{HTTP_USER_AGENT} !(Mobile|Android|Silk/|Kindle|BlackBerry|Opera\ Mini|Opera\ Mobi) [NC]';
+			// The Sec-CH-UA-Mobile client hint also marks a mobile device
+			// (wp_is_mobile() checks it first).
+			$lines[] = 'RewriteCond %{HTTP:Sec-CH-UA-Mobile} !^\?1$';
 		}
 
 		$target  = $cache_root . '/%{HTTP_HOST}%{REQUEST_URI}/index%{ENV:SKIT_SSL}.html';

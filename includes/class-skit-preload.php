@@ -20,11 +20,31 @@ class SKIT_Preload {
 	const BATCH_SIZE   = 10;
 
 	/**
+	 * Maximum number of URLs rebuilt right away at the end of a request
+	 * that purged posts (the rest is rebuilt on the next visit).
+	 */
+	const IMMEDIATE_MAX = 10;
+
+	/**
 	 * Current settings.
 	 *
 	 * @var array
 	 */
 	private $settings;
+
+	/**
+	 * URLs to fetch at shutdown (keys).
+	 *
+	 * @var array<string,bool>
+	 */
+	private $pending = array();
+
+	/**
+	 * True once fetch_pending() is hooked to shutdown.
+	 *
+	 * @var bool
+	 */
+	private $shutdown_hooked = false;
 
 	public function __construct( array $settings ) {
 		$this->settings = $settings;
@@ -101,9 +121,27 @@ class SKIT_Preload {
 	 * @param string[] $urls Purged URLs.
 	 */
 	public function preload_urls_now( $post, $urls ) {
+		// Queued and sent at shutdown: the block editor saves terms, featured
+		// image and meta after the purge, and a page fetched right away would
+		// be cached without them. Bulk actions purge many posts in a single
+		// request: duplicates are dropped and the total is capped.
 		foreach ( array_slice( (array) $urls, 0, 3 ) as $url ) {
+			$this->pending[ (string) $url ] = true;
+		}
+		if ( ! $this->shutdown_hooked ) {
+			$this->shutdown_hooked = true;
+			add_action( 'shutdown', array( $this, 'fetch_pending' ) );
+		}
+	}
+
+	/**
+	 * Shutdown: fetches the URLs queued by preload_urls_now().
+	 */
+	public function fetch_pending() {
+		foreach ( array_slice( array_keys( $this->pending ), 0, self::IMMEDIATE_MAX ) as $url ) {
 			$this->fetch( (string) $url );
 		}
+		$this->pending = array();
 	}
 
 	/**

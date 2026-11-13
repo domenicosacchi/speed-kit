@@ -166,6 +166,10 @@ class SKIT_Media {
 					return $matches[0];
 				}
 				$video_id = $id[1];
+				// Playlists and live streams have no video thumbnail: keep the iframe.
+				if ( in_array( strtolower( $video_id ), array( 'videoseries', 'live_stream' ), true ) ) {
+					return $matches[0];
+				}
 
 				// Keep an existing title for accessibility.
 				$title = __( 'YouTube video', 'speed-kit' );
@@ -206,7 +210,10 @@ class SKIT_Media {
 			. '.skit-yt-play{position:absolute;top:50%;left:50%;width:68px;height:48px;transform:translate(-50%,-50%);background:rgba(23,23,23,.8);border-radius:14px}'
 			. '.skit-yt-play:before{content:"";position:absolute;top:50%;left:50%;transform:translate(-40%,-50%);border-style:solid;border-width:12px 0 12px 20px;border-color:transparent transparent transparent #fff}'
 			. '.skit-yt:hover .skit-yt-play,.skit-yt:focus .skit-yt-play{background:#f00}'
-			. '.skit-yt iframe{position:absolute;inset:0;width:100%;height:100%;border:0}';
+			. '.skit-yt iframe{position:absolute;inset:0;width:100%;height:100%;border:0}'
+			// Responsive embed blocks already reserve the space with a padding
+			// ::before and expect an absolutely positioned child.
+			. '.wp-embed-responsive .wp-has-aspect-ratio .skit-yt{position:absolute;inset:0;aspect-ratio:auto}';
 
 		$js = <<<'JS'
 document.addEventListener('click',function(e){

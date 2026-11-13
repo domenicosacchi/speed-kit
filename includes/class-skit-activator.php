@@ -116,19 +116,48 @@ class SKIT_Activator {
 		if ( SKIT_VERSION === get_option( 'skit_version' ) ) {
 			return;
 		}
-		update_option( 'skit_version', SKIT_VERSION );
-
-		if ( defined( 'WP_ROCKET_VERSION' ) ) {
+		// admin_init also runs for anonymous admin-ajax.php / admin-post.php
+		// requests: files such as .htaccess are rewritten only on behalf of an
+		// administrator. While WP Rocket is active the refresh is postponed
+		// (the version is not stored, so it runs once WP Rocket is gone).
+		if ( ! current_user_can( 'manage_options' ) || defined( 'WP_ROCKET_VERSION' ) ) {
 			return;
 		}
+		update_option( 'skit_version', SKIT_VERSION );
 
-		SKIT_Config::write_config_file();
 		if ( self::dropin_is_ours() ) {
 			self::install_dropin();
 		}
+		self::refresh_generated_files();
+	}
+
+	/**
+	 * Rewrites the per-host config and the .htaccess block (only if it is
+	 * already there). Also used when another plugin or the theme changes,
+	 * because they can hook skit_skip_cookies, whose result is frozen in
+	 * both files.
+	 */
+	public static function refresh_generated_files() {
+		if ( defined( 'WP_ROCKET_VERSION' ) ) {
+			return;
+		}
+		SKIT_Config::write_config_file();
 		if ( SKIT_Htaccess::has_rules() ) {
 			SKIT_Htaccess::write_rules( SKIT_Config::get_settings() );
 		}
+	}
+
+	/**
+	 * Another plugin was activated or deactivated: refresh the generated
+	 * files (never for SpeedKit itself, whose deactivation removes them).
+	 *
+	 * @param string $plugin Plugin basename.
+	 */
+	public static function on_plugin_change( $plugin ) {
+		if ( SKIT_PLUGIN_BASENAME === $plugin ) {
+			return;
+		}
+		self::refresh_generated_files();
 	}
 
 	/**
@@ -217,10 +246,12 @@ class SKIT_Activator {
 			}
 			// Drop our remaining line(s) together with their line ending.
 			$content = (string) preg_replace( "/^[\t ]*define\\(\\s*['\"]WP_CACHE['\"][^\r\n]*Added by SpeedKit[^\r\n]*(?:\r\n|\n)?/m", '', $content );
-			delete_option( 'skit_wp_cache_original' );
 		}
 
 		if ( $content === $original ) {
+			if ( ! $enable ) {
+				delete_option( 'skit_wp_cache_original' );
+			}
 			return true;
 		}
 
@@ -230,7 +261,14 @@ class SKIT_Activator {
 			return false;
 		}
 
-		return SKIT_Config::safe_write( $file, $content, $original );
+		$written = SKIT_Config::safe_write( $file, $content, $original );
+		// The saved owner line is dropped only once it is back in the file:
+		// after a failed write the next deactivation can still restore it.
+		if ( $written && ! $enable ) {
+			delete_option( 'skit_wp_cache_original' );
+		}
+
+		return $written;
 	}
 
 	/**
@@ -253,7 +291,7 @@ class SKIT_Activator {
 	/**
 	 * Prevents directory listing of the cache folder.
 	 */
-	private static function protect_cache_dir() {
+	public static function protect_cache_dir() {
 		$htaccess = SKIT_CACHE_DIR . '.htaccess';
 		if ( ! file_exists( $htaccess ) ) {
 			$rules = "<IfModule mod_autoindex.c>\nOptions -Indexes\n</IfModule>\n";

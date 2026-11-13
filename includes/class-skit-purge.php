@@ -37,6 +37,30 @@ class SKIT_Purge {
 	 */
 	private $purged = array();
 
+	/**
+	 * True once the whole domain was purged in this request (theme or
+	 * widget changes can fire several hooks in a row).
+	 *
+	 * @var bool
+	 */
+	private $domain_purged = false;
+
+	/**
+	 * Post types edited in the Site Editor (or reused blocks) whose content
+	 * appears on every page: a change purges the whole domain.
+	 *
+	 * @var string[]
+	 */
+	private static $site_wide_types = array( 'wp_template', 'wp_template_part', 'wp_global_styles', 'wp_navigation', 'wp_block' );
+
+	/**
+	 * Options that change what every page shows. Options whose name starts
+	 * with "widget_" (widget settings) are also included.
+	 *
+	 * @var string[]
+	 */
+	private static $site_wide_options = array( 'blogname', 'blogdescription', 'show_on_front', 'page_on_front', 'page_for_posts' );
+
 	public function __construct( array $settings ) {
 		$this->settings = $settings;
 	}
@@ -49,6 +73,11 @@ class SKIT_Purge {
 		add_action( 'pre_post_update', array( $this, 'remember_old_url' ) );
 		add_action( 'wp_trash_post', array( $this, 'remember_old_url' ) );
 		add_action( 'save_post', array( $this, 'on_save_post' ), 10, 2 );
+		// The block editor (REST API) assigns terms and the featured image
+		// after save_post: purge again once the post is complete.
+		add_action( 'wp_after_insert_post', array( $this, 'on_after_insert_post' ), 10, 2 );
+		// Before a permanent deletion the term relationships still exist.
+		add_action( 'before_delete_post', array( $this, 'remember_old_url' ) );
 		add_action( 'deleted_post', array( $this, 'on_delete_post' ), 10, 2 );
 		add_action( 'trashed_post', array( $this, 'on_trashed_post' ) );
 		add_action( 'transition_post_status', array( $this, 'on_transition_post_status' ), 10, 3 );
@@ -67,6 +96,8 @@ class SKIT_Purge {
 		add_action( 'customize_save_after', array( $this, 'clean_domain' ) );
 		add_action( 'permalink_structure_changed', array( $this, 'clean_domain' ) );
 		add_action( 'update_option_sidebars_widgets', array( $this, 'clean_domain' ) );
+		add_action( 'updated_option', array( $this, 'on_option_change' ) );
+		add_action( 'added_option', array( $this, 'on_option_change' ) );
 		add_action( 'wp_update_nav_menu', array( $this, 'clean_domain' ) );
 		add_action( 'upgrader_process_complete', array( $this, 'clean_domain' ) );
 
@@ -97,10 +128,40 @@ class SKIT_Purge {
 		if ( ! $post instanceof WP_Post || 'publish' !== $post->post_status || ! is_post_type_viewable( $post->post_type ) ) {
 			return;
 		}
-		$url = get_permalink( $post );
-		if ( $url ) {
-			$this->old_urls[ $post->ID ] = $url;
+		// The permalink and the archives of the terms assigned right now: after
+		// the update the post may have moved to other terms. Index 0 is always
+		// the permalink ('' when there is none).
+		$url  = get_permalink( $post );
+		$urls = array_merge( array( $url ? (string) $url : '' ), self::term_links( $post ) );
+
+		$this->old_urls[ $post->ID ] = $urls;
+	}
+
+	/**
+	 * Archive URLs of the public terms assigned to a post.
+	 *
+	 * @param WP_Post $post Post.
+	 * @return string[]
+	 */
+	private static function term_links( $post ) {
+		$urls = array();
+		foreach ( get_object_taxonomies( $post->post_type ) as $taxonomy ) {
+			$tax = get_taxonomy( $taxonomy );
+			if ( ! $tax || ! $tax->public ) {
+				continue;
+			}
+			$terms = get_the_terms( $post, $taxonomy );
+			if ( is_array( $terms ) ) {
+				foreach ( $terms as $term ) {
+					$link = get_term_link( $term );
+					if ( ! is_wp_error( $link ) ) {
+						$urls[] = $link;
+					}
+				}
+			}
 		}
+
+		return $urls;
 	}
 
 	/**
@@ -123,6 +184,12 @@ class SKIT_Purge {
 		if ( wp_is_post_revision( $post_id ) || wp_is_post_autosave( $post_id ) ) {
 			return;
 		}
+		if ( $post instanceof WP_Post && in_array( $post->post_type, self::$site_wide_types, true ) ) {
+			if ( 'publish' === $post->post_status ) {
+				$this->clean_domain_once();
+			}
+			return;
+		}
 		if ( ! $post instanceof WP_Post || 'publish' !== $post->post_status ) {
 			return;
 		}
@@ -139,9 +206,46 @@ class SKIT_Purge {
 	 * @param WP_Post|null $post    Post (since WP 5.5).
 	 */
 	public function on_delete_post( $post_id, $post = null ) {
+		if ( $post instanceof WP_Post && in_array( $post->post_type, self::$site_wide_types, true ) ) {
+			$this->clean_domain_once();
+			return;
+		}
 		if ( $post instanceof WP_Post && is_post_type_viewable( $post->post_type ) ) {
 			$this->clean_post( $post );
 		}
+	}
+
+	/**
+	 * Post fully saved (terms, featured image and meta included).
+	 * URLs already purged in this request are skipped by clean_post().
+	 *
+	 * @param int     $post_id Post ID.
+	 * @param WP_Post $post    Post.
+	 */
+	public function on_after_insert_post( $post_id, $post ) {
+		$this->on_save_post( $post_id, $post );
+	}
+
+	/**
+	 * Site-wide options (widgets, site title, front page): full purge.
+	 *
+	 * @param string $option Option name.
+	 */
+	public function on_option_change( $option ) {
+		$option = (string) $option;
+		if ( 0 === strpos( $option, 'widget_' ) || in_array( $option, self::$site_wide_options, true ) ) {
+			$this->clean_domain_once();
+		}
+	}
+
+	/**
+	 * Full purge, at most once per request.
+	 */
+	private function clean_domain_once() {
+		if ( $this->domain_purged ) {
+			return;
+		}
+		$this->clean_domain();
 	}
 
 	/**
@@ -188,7 +292,9 @@ class SKIT_Purge {
 		}
 		$comment = get_comment( $comment_id );
 		if ( $comment && $comment->comment_post_ID ) {
-			$this->clean_url( (string) get_permalink( (int) $comment->comment_post_ID ), true );
+			$permalink = (string) get_permalink( (int) $comment->comment_post_ID );
+			$this->clean_url( $permalink, true );
+			self::clean_post_subpages( $permalink );
 		}
 	}
 
@@ -204,7 +310,9 @@ class SKIT_Purge {
 			return;
 		}
 		if ( $comment && $comment->comment_post_ID ) {
-			$this->clean_url( (string) get_permalink( (int) $comment->comment_post_ID ), true );
+			$permalink = (string) get_permalink( (int) $comment->comment_post_ID );
+			$this->clean_url( $permalink, true );
+			self::clean_post_subpages( $permalink );
 		}
 	}
 
@@ -238,6 +346,10 @@ class SKIT_Purge {
 		if ( '' === $host ) {
 			return;
 		}
+		$this->domain_purged = true;
+		// Minified CSS first: a page cached while the HTML is being deleted
+		// must not keep pointing to a CSS file deleted right after it.
+		self::delete_dir( SKIT_CACHE_DIR . SKIT_Assets::ASSETS_DIR );
 		self::delete_dir( SKIT_CACHE_DIR . $host );
 		$this->varnish_purge( home_url( '/' ), 'all' );
 
@@ -271,21 +383,7 @@ class SKIT_Purge {
 		}
 
 		// Archives of the assigned terms.
-		foreach ( get_object_taxonomies( $post->post_type ) as $taxonomy ) {
-			$tax = get_taxonomy( $taxonomy );
-			if ( ! $tax || ! $tax->public ) {
-				continue;
-			}
-			$terms = get_the_terms( $post, $taxonomy );
-			if ( is_array( $terms ) ) {
-				foreach ( $terms as $term ) {
-					$link = get_term_link( $term );
-					if ( ! is_wp_error( $link ) ) {
-						$urls[] = $link;
-					}
-				}
-			}
-		}
+		$urls = array_merge( $urls, self::term_links( $post ) );
 
 		// Author archive.
 		$author = get_author_posts_url( (int) $post->post_author );
@@ -301,9 +399,10 @@ class SKIT_Purge {
 			$urls[] = get_month_link( $year, $month );
 		}
 
-		// URL the post had before this update (unpublish, trash, slug change).
+		// URL and term archives the post had before this update (unpublish,
+		// trash, slug or term change, permanent deletion).
 		if ( isset( $this->old_urls[ $post->ID ] ) ) {
-			$urls[] = $this->old_urls[ $post->ID ];
+			$urls = array_merge( $urls, $this->old_urls[ $post->ID ] );
 		}
 
 		/**
@@ -329,6 +428,16 @@ class SKIT_Purge {
 		}
 		if ( 0 === $new ) {
 			return;
+		}
+
+		// Subpages of the post itself: /post/2/ (<!--nextpage-->),
+		// /post/comment-page-2/, /post/embed/.
+		$singles = array( $permalink );
+		if ( isset( $this->old_urls[ $post->ID ][0] ) ) {
+			$singles[] = $this->old_urls[ $post->ID ][0];
+		}
+		foreach ( array_unique( array_filter( $singles ) ) as $single ) {
+			self::clean_post_subpages( (string) $single );
 		}
 
 		/**
@@ -376,6 +485,26 @@ class SKIT_Purge {
 
 		if ( $with_pagination ) {
 			self::delete_dir( $dir . '/' . $pagination_base );
+		}
+	}
+
+	/**
+	 * Deletes the cached subpages of a single post: page N of a post split
+	 * with <!--nextpage-->, comment pages and the oEmbed view. Not used for
+	 * the home page (its directory is the whole host).
+	 *
+	 * @param string $url Post permalink.
+	 */
+	public static function clean_post_subpages( $url ) {
+		$dir  = self::url_to_cache_dir( $url );
+		$host = untrailingslashit( SKIT_CACHE_DIR . SKIT_Config::current_host() );
+		if ( '' === $dir || untrailingslashit( $dir ) === $host || ! is_dir( $dir ) ) {
+			return;
+		}
+		foreach ( (array) glob( $dir . '/*', GLOB_ONLYDIR ) as $sub ) {
+			if ( preg_match( '/^(?:\d+|comment-page-\d+|embed)$/', basename( (string) $sub ) ) ) {
+				self::delete_dir( (string) $sub );
+			}
 		}
 	}
 

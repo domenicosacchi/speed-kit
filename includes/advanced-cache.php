@@ -8,7 +8,7 @@
  * stops, otherwise WordPress carries on (the plugin saves the output
  * buffer on template_redirect).
  *
- * SKIT_DROPIN_VERSION: 1.3.0
+ * SKIT_DROPIN_VERSION: 1.3.1
  *
  * @package SpeedKit
  */
@@ -195,7 +195,9 @@ function skit_ac_has_skip_cookie( $config ) {
 
 	foreach ( array_keys( $_COOKIE ) as $name ) {
 		foreach ( $prefixes as $prefix ) {
-			if ( 0 === strpos( (string) $name, (string) $prefix ) ) {
+			// PHP stores "my.cookie" as "my_cookie" in $_COOKIE: the prefix is
+			// normalized the same way, otherwise it would never match.
+			if ( 0 === strpos( (string) $name, strtr( (string) $prefix, '. ', '__' ) ) ) {
 				return true;
 			}
 		}
@@ -210,6 +212,13 @@ function skit_ac_has_skip_cookie( $config ) {
  * @return bool
  */
 function skit_ac_is_mobile() {
+	// Same order as wp_is_mobile() (WordPress 6.4+): the Sec-CH-UA-Mobile
+	// client hint wins over the user agent, otherwise a page rendered by the
+	// theme as desktop could be stored in the mobile file (or vice versa).
+	if ( isset( $_SERVER['HTTP_SEC_CH_UA_MOBILE'] ) ) {
+		return '?1' === $_SERVER['HTTP_SEC_CH_UA_MOBILE'];
+	}
+
 	$ua = isset( $_SERVER['HTTP_USER_AGENT'] ) ? (string) $_SERVER['HTTP_USER_AGENT'] : '';
 	if ( '' === $ua ) {
 		return false;
@@ -311,7 +320,7 @@ endif;
 // blocks do not exist before the block runs).
 if ( ! defined( 'SKIT_ADVANCED_CACHE' ) ) {
 	// Tells the plugin that the drop-in is active and up to date.
-	define( 'SKIT_ADVANCED_CACHE', '1.3.0' );
+	define( 'SKIT_ADVANCED_CACHE', '1.3.1' );
 
 	// SKIT_PLUGIN_DIR exists only when the plugin included this file with
 	// WordPress already running: then nothing is served, definitions only.

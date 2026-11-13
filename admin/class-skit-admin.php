@@ -35,6 +35,12 @@ class SKIT_Admin {
 		add_action( 'admin_post_skit_reinstall', array( $this, 'handle_reinstall' ) );
 		add_action( 'admin_post_skit_db_cleanup', array( $this, 'handle_db_cleanup' ) );
 
+		// Plugins and themes can hook skit_skip_cookies: the list frozen in the
+		// drop-in config and in .htaccess is regenerated when they change.
+		add_action( 'activated_plugin', array( 'SKIT_Activator', 'on_plugin_change' ) );
+		add_action( 'deactivated_plugin', array( 'SKIT_Activator', 'on_plugin_change' ) );
+		add_action( 'after_switch_theme', array( 'SKIT_Activator', 'refresh_generated_files' ), 10, 0 );
+
 		if ( is_admin() ) {
 			// One-off refresh of drop-in, config and .htaccess after an update.
 			add_action( 'admin_init', array( 'SKIT_Activator', 'maybe_upgrade' ) );
@@ -151,8 +157,14 @@ class SKIT_Admin {
 
 	public function handle_reinstall() {
 		$this->verify_action( 'skit_reinstall' );
+		// Also what activate() skips after a conflict: the protected cache folder.
+		wp_mkdir_p( SKIT_CACHE_DIR );
+		SKIT_Activator::protect_cache_dir();
 		SKIT_Config::write_config_file();
-		SKIT_Activator::install_dropin();
+		if ( SKIT_Activator::install_dropin() ) {
+			// The conflict notice no longer applies.
+			delete_transient( 'skit_activation_conflict' );
+		}
 		SKIT_Activator::set_wp_cache_constant( true );
 		SKIT_Htaccess::write_rules( $this->core->settings );
 		$this->redirect_back( 'reinstalled' );
